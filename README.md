@@ -78,7 +78,9 @@ We use Postgres with Drizzle as the ORM for the shop API.
 ```
 
 Statuses: `active`, `pending`, `superseded`, `rejected`, `conflict`. Only
-`active` memories show up in search.
+`active` memories show up in search. Optional keys, written only when set:
+`sources` (handoffs), `merges` (other memories a replacement retires) and
+`review_note` (why an agent proposed it, shown to the reviewer).
 
 ## Continue work across sessions
 
@@ -117,6 +119,28 @@ to call both tools.
 
 Webhook setup and editing from Obsidian: [docs/obsidian.md](docs/obsidian.md).
 
+## Ranking and clean-up
+
+- **Ranking.** Full-text and vector results are merged with RRF; a hit is kept
+  only on a keyword match or a cosine similarity above `search.min_similarity`.
+  Among the kept hits, recent memories get a small bonus: the score is
+  multiplied by `1 + recency_boost × 0.5^(age / recency_half_life_days)`
+  (5 %, 90 days by default). It reorders hits of comparable relevance and never
+  lets a weak one through.
+- **Clean-up.** `memory_tidy_scan` (or `loremd tidy`) reports near-duplicates
+  (similarity from `tidy.near_duplicate_min`, 0.8, up to
+  `write.dedup_threshold`, 0.93, where a write is already refused), pairs of
+  the same project on the same subject (from `tidy.related_min`, 0.6), where
+  contradictions hide, and memories not updated for `tidy.stale_days` (180).
+  It changes nothing. An agent judges the candidates and proposes fixes with
+  `memory_supersede(propose=true)`, merging duplicates with `merges`; they wait
+  in the review queue, which shows what each one would retire. Nothing is
+  deleted: approved replacements retire the old memories as `superseded`, and
+  a rejected proposal keeps them out of the next scans until they change. Run
+  it monthly with the [`loremd-tidy`](skills/loremd-tidy/SKILL.md) skill.
+  The thresholds depend on the embedding model: recalibrate them when
+  switching.
+
 ## MCP tools
 
 | Tool | Role |
@@ -126,7 +150,8 @@ Webhook setup and editing from Obsidian: [docs/obsidian.md](docs/obsidian.md).
 | `memory_get(id)` | Full memory with its provenance |
 | `memory_write(content, type, space, …)` | Creates a memory, or returns the existing near-duplicate |
 | `memory_update(id, content, reason)` | Changes a memory; `reason` becomes the commit message |
-| `memory_supersede(id, new_content, reason)` | Replaces a memory; the old one becomes `superseded` |
+| `memory_supersede(id, new_content, reason, merges?, propose?)` | Replaces a memory (and the near-duplicates in `merges`); the old ones become `superseded`. `propose` sends it to review first |
+| `memory_tidy_scan(space, project?)` | Read-only clean-up report: near-duplicates, possible contradictions, stale memories |
 | `memory_history(id)` | Git history of the memory |
 | `handoff_save(space, title, summary, …)` | Saves where the session stopped |
 | `context_resume(space, project?, query?, limit=5, max_chars=12000)` | Latest handoff plus relevant decisions and rules |
@@ -147,6 +172,7 @@ loremd admin create <email> [--role admin|reviewer]
 loremd admin list | disable <email> | password <email> | reset-totp <email>
 loremd reindex [<slug>]
 loremd search "<query>" [--space <slug>]
+loremd tidy <slug> [--project <p>] [--json]
 loremd audit --limit 50
 loremd doctor
 loremd serve
@@ -194,9 +220,9 @@ LOREMD_TEST_DSN=postgresql://postgres:loremd@localhost:5432/postgres pytest
 Done: core, MCP, hybrid search, dedup, tokens and
 scopes, audit, rate limiting, CLI, Docker Compose and Caddy; two-way git sync
 with conflict handling, review queue, `verified` flag, admin console with TOTP;
-handoffs, `context_resume` and the agent skills.
+handoffs, `context_resume` and the agent skills; recency bonus in ranking,
+clean-up scan with merge proposals through the review queue.
 
 Next: OIDC SSO for the console, anti-secret pre-receive hook, Prometheus
 metrics, retention policies, Helm chart; then memory quality (recall evaluation
-set, optional LLM classification, consolidation of duplicates and
-contradictions, outgoing webhooks).
+set, optional LLM classification, outgoing webhooks).

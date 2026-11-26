@@ -34,8 +34,12 @@ fix waits for the user's explicit approval.
 ## Workflow
 
 1. Ask for the scope if it is not given: space, and optionally project or topic.
-2. Survey the space by topic. Run a handful of broad searches, one per area the
-   project covers (stack, deployment, testing, conventions, security…):
+2. Start with `memory_tidy_scan(space="product", project="shop")`: it lists the
+   near-duplicate pairs, the pairs on the same subject (where contradictions
+   hide) and the stale memories, from the vectors, without changing anything.
+   Then survey the space by topic for what similarity cannot see. Run a handful
+   of broad searches, one per area the project covers (stack, deployment,
+   testing, conventions, security…):
 
    ```
    memory_search(query="database", space="product", project="shop", limit=20)
@@ -65,7 +69,9 @@ fix waits for the user's explicit approval.
    | Conflict | `01JA…` "ORM: Drizzle", `01JB…` "ORM: Prisma" | both active, Prisma is newer | `memory_supersede(id="01JA…", new_content="…", reason="replaced by Prisma")` |
 
 6. Stop and wait. Apply only the items the user approves, one call each, then
-   report the new ids.
+   report the new ids. To merge two duplicates in one step, supersede one and
+   list the other in `merges`; to send a fix to the review queue instead of
+   publishing it, add `propose=true`.
 
 ## Boundaries
 

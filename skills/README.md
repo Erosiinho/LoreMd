@@ -10,7 +10,8 @@ and its boundaries.
 | [`loremd-session`](loremd-session/SKILL.md) | Starting a session on a project, or ending one / checkpointing | `context_resume`, `handoff_save` |
 | [`loremd-recall`](loremd-recall/SKILL.md) | The user asks what was decided, or before a technical choice | `memory_search`, `memory_get` |
 | [`loremd-remember`](loremd-remember/SKILL.md) | A durable decision, rule, preference or fact should be recorded | `memory_search`, `memory_write`, `memory_update`, `memory_supersede` |
-| [`loremd-audit`](loremd-audit/SKILL.md) | Reviewing a space for stale, duplicate or conflicting memories (read-only) | `memory_search`, `memory_get`, `memory_history`, `context_resume` |
+| [`loremd-audit`](loremd-audit/SKILL.md) | Reviewing a space for stale, duplicate or conflicting memories (read-only) | `memory_tidy_scan`, `memory_search`, `memory_get`, `memory_history`, `context_resume` |
+| [`loremd-tidy`](loremd-tidy/SKILL.md) | A scheduled monthly clean-up: proposes merges and replacements for human review | `memory_tidy_scan`, `memory_supersede(propose=true)` |
 
 ## Example requests
 
@@ -23,6 +24,7 @@ and its boundaries.
 | "Remember that we deploy on Tuesdays only, to keep Fridays quiet." | `loremd-remember` |
 | "We're moving from Drizzle to Prisma, update the memory." | `loremd-remember` → `memory_supersede` |
 | "Audit the shop project's memory." | `loremd-audit` |
+| (monthly job) "Tidy the product space." | `loremd-tidy` |
 
 ## Installing
 
