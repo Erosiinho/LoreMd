@@ -53,6 +53,11 @@ class SearchConfig(BaseModel):
     max_limit: int = 50
     rrf_k: int = 60
     min_similarity: float = 0.4
+    #: At comparable relevance, recent memories rank first: the fused score is
+    #: multiplied by 1 + recency_boost × 0.5^(age / half-life). The bonus only
+    #: reorders, it never lets an irrelevant memory through. 0 disables it.
+    recency_boost: float = 0.05
+    recency_half_life_days: float = 90.0
 
 
 class WriteConfig(BaseModel):

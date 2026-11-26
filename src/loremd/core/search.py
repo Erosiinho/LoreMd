@@ -138,5 +138,7 @@ class SearchService:
                 limit=effective_limit,
                 rrf_k=config.rrf_k,
                 candidate_pool=max(effective_limit * 5, config.max_limit),
+                recency_boost=config.recency_boost,
+                recency_half_life_days=config.recency_half_life_days,
             )
         return relevant_hits(hits, config.min_similarity)

@@ -38,6 +38,11 @@ search:
   # always kept. When no hit is kept, search answers no_match. Recalibrate when
   # changing models.
   min_similarity: 0.4
+  # At comparable relevance, recent memories rank first: the fused score is
+  # multiplied by 1 + recency_boost × 0.5^(age in days / half-life). It only
+  # reorders the hits that passed the threshold above. 0 disables it.
+  recency_boost: 0.05
+  recency_half_life_days: 90
 
 write:
   max_bytes: 32768

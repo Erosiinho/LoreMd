@@ -457,11 +457,18 @@ class MemoryIndexRepository:
         limit: int = 8,
         rrf_k: int = 60,
         candidate_pool: int = 50,
+        recency_boost: float = 0.0,
+        recency_half_life_days: float = 90.0,
     ) -> list[SearchHit]:
         """Hybrid search: full-text and vector results merged with RRF.
 
         With `include_unscoped`, a project filter also lets through the
         memories that belong to no project (space-wide rules, for instance).
+
+        The fused score gets a recency bonus: × (1 + boost × 0.5^(age/half-life)),
+        so that at comparable relevance the latest memory ranks first. Two RRF
+        ranks apart at the top of the list differ by about 1.6 %, which bounds
+        how far a small boost can move a memory.
         """
         rows = await self.c.fetch(
             f"""
@@ -503,13 +510,23 @@ class MemoryIndexRepository:
                     COALESCE(1.0 / ($8 + t.rank), 0) + COALESCE(1.0 / ($8 + v.rank), 0) AS score
                 FROM text_hits t
                 FULL OUTER JOIN vector_hits v ON t.id = v.id
+            ),
+            boosted AS (
+                SELECT fused.*,
+                       fused.score * (1 + $11::float8 * power(
+                           0.5,
+                           GREATEST(extract(epoch FROM now() - m.updated), 0)
+                               / 86400.0 / $12::float8
+                       )) AS boosted_score
+                FROM fused
+                JOIN memory_index m ON m.id = fused.id
             )
-            SELECT {_MEMORY_COLUMNS}, fused.score, fused.rank_text, fused.rank_vector,
-                   fused.similarity
-            FROM fused
-            JOIN memory_index m ON m.id = fused.id
+            SELECT {_MEMORY_COLUMNS}, boosted.boosted_score AS score, boosted.rank_text,
+                   boosted.rank_vector, boosted.similarity
+            FROM boosted
+            JOIN memory_index m ON m.id = boosted.id
             JOIN spaces s ON s.id = m.space_id
-            ORDER BY fused.score DESC, m.updated DESC
+            ORDER BY boosted.boosted_score DESC, m.updated DESC
             LIMIT $9
             """,
             query,
@@ -522,6 +539,8 @@ class MemoryIndexRepository:
             rrf_k,
             limit,
             include_unscoped,
+            recency_boost if recency_half_life_days > 0 else 0.0,
+            recency_half_life_days if recency_half_life_days > 0 else 1.0,
         )
         return [
             SearchHit(
