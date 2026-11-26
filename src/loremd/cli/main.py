@@ -674,6 +674,67 @@ def reindex(
 
 
 @app.command()
+def tidy(
+    space: str,
+    project: Annotated[str | None, typer.Option("--project")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the raw report.")] = False,
+) -> None:
+    """Clean-up report: near-duplicates, possible contradictions, stale memories.
+
+    Read-only. To act on it, propose replacements (an agent with
+    `memory_supersede(propose=true)`) and approve them in the review queue.
+    """
+    import json
+
+    from ..api.serializers import tidy_report_to_dict
+
+    async def operation(core: Loremd):
+        return await core.tidy.scan(Principal.admin(), space, project=project)
+
+    report = run_with_core(operation)
+    if as_json:
+        print(json.dumps(tidy_report_to_dict(report), ensure_ascii=False, indent=2))
+        return
+    thresholds = report.thresholds
+    if report.empty:
+        console.print(f"[green]clean[/green] — nothing to tidy in {report.space}")
+    sections = (
+        (
+            f"Near-duplicates (similarity {thresholds['near_duplicate_min']:.2f}"
+            f"–{thresholds['near_duplicate_max']:.2f})",
+            report.near_duplicates,
+        ),
+        (
+            f"Same subject, possibly contradicting (from {thresholds['related_min']:.2f})",
+            report.related,
+        ),
+    )
+    for heading, pairs in sections:
+        if not pairs:
+            continue
+        console.print(f"\n[bold]{heading}[/bold]")
+        for pair in pairs:
+            console.print(
+                f"  {pair.similarity:.3f}  {pair.older.title} [dim]({pair.older.id}, "
+                f"{pair.older.updated:%Y-%m-%d})[/dim]\n"
+                f"         ↳ {pair.newer.title} [dim]({pair.newer.id}, "
+                f"{pair.newer.updated:%Y-%m-%d})[/dim]"
+            )
+    if report.stale:
+        console.print(f"\n[bold]Not updated for {int(thresholds['stale_days'])} days[/bold]")
+        for memory in report.stale:
+            console.print(
+                f"  {memory.updated:%Y-%m-%d}  {memory.title} [dim]({memory.id}"
+                f"{', verified' if memory.verified else ''})[/dim]"
+            )
+    if report.skipped:
+        console.print(
+            f"\n[dim]{report.skipped} memories left out: a pending or rejected proposal "
+            "already covers them.[/dim]"
+        )
+
+
+@app.command()
 def search(
     query: str,
     space: Annotated[str | None, typer.Option("--space")] = None,

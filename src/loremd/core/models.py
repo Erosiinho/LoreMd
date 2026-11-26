@@ -78,6 +78,12 @@ class Frontmatter(BaseModel):
     supersedes: str | None = None
     #: Memories a handoff relies on. Only written when set.
     sources: list[str] | None = None
+    #: Other memories this one replaces too, when it merges near-duplicates:
+    #: they become `superseded` along with `supersedes`. Only written when set.
+    merges: list[str] | None = None
+    #: Why an agent proposed this memory, shown to the reviewer. Only written
+    #: when set.
+    review_note: str | None = None
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -88,19 +94,19 @@ class Frontmatter(BaseModel):
             return [tag.strip() for tag in value.split(",") if tag.strip()]
         return [str(tag) for tag in value]
 
-    @field_validator("sources", mode="before")
+    @field_validator("sources", "merges", mode="before")
     @classmethod
-    def _coerce_sources(cls, value: Any) -> list[str] | None:
+    def _coerce_id_list(cls, value: Any, info: Any) -> list[str] | None:
         if value is None:
             return None
         if isinstance(value, str):
             value = value.split(",")
         if not isinstance(value, list | tuple):
-            raise ValueError("sources must be a list of memory ids")
+            raise ValueError(f"{info.field_name} must be a list of memory ids")
         cleaned: list[str] = []
         for item in value:
             if not isinstance(item, str):
-                raise ValueError("sources must be a list of memory ids")
+                raise ValueError(f"{info.field_name} must be a list of memory ids")
             if item.strip() and item.strip() not in cleaned:
                 cleaned.append(item.strip())
         return cleaned
@@ -182,6 +188,14 @@ class IndexedMemory(BaseModel):
     updated: datetime
     supersedes: str | None = None
     sources: list[str] = Field(default_factory=list)
+    merges: list[str] = Field(default_factory=list)
+    review_note: str | None = None
+
+    @property
+    def replaces(self) -> list[str]:
+        """Every memory this one retires once active: `supersedes`, then `merges`."""
+        ids = [self.supersedes] if self.supersedes else []
+        return ids + [memory_id for memory_id in self.merges if memory_id not in ids]
 
 
 class SearchHit(BaseModel):

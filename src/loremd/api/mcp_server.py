@@ -26,6 +26,7 @@ from .serializers import (
     memory_to_dict,
     resume_to_dict,
     space_to_dict,
+    tidy_report_to_dict,
     write_result_to_dict,
 )
 
@@ -196,13 +197,31 @@ def build_mcp(core: Loremd) -> FastMCP:
         return write_result_to_dict(result)
 
     @mcp.tool(description=TOOL_DESCRIPTIONS["memory_supersede"])
-    async def memory_supersede(id: str, new_content: str, reason: str) -> dict[str, Any]:
+    async def memory_supersede(
+        id: str,
+        new_content: str,
+        reason: str,
+        title: str | None = None,
+        merges: list[str] | None = None,
+        propose: bool = False,
+    ) -> dict[str, Any]:
         try:
             who = await principal()
-            result = await core.memories.supersede(who, id, new_content, reason)
+            result = await core.memories.supersede(
+                who, id, new_content, reason, title=title, merges=merges, propose=propose
+            )
         except LoremdError as error:
             raise _fail(error) from error
         return write_result_to_dict(result)
+
+    @mcp.tool(description=TOOL_DESCRIPTIONS["memory_tidy_scan"])
+    async def memory_tidy_scan(space: str, project: str | None = None) -> dict[str, Any]:
+        try:
+            who = await principal()
+            report = await core.tidy.scan(who, space, project=project)
+        except LoremdError as error:
+            raise _fail(error) from error
+        return tidy_report_to_dict(report)
 
     @mcp.tool(description=TOOL_DESCRIPTIONS["memory_history"])
     async def memory_history(id: str) -> dict[str, Any]:

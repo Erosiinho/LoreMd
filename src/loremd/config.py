@@ -66,6 +66,26 @@ class WriteConfig(BaseModel):
     detect_secrets: bool = True
 
 
+class TidyConfig(BaseModel):
+    """Periodic clean-up: what `memory_tidy_scan` and `loremd tidy` report.
+
+    The scan only reports candidates; replacements are proposed as pending
+    memories and wait for a human in the review queue. Nothing is deleted.
+    """
+
+    #: Pairs at or above this similarity, and below `write.dedup_threshold`
+    #: (where a write is already refused as a duplicate), are near-duplicates.
+    near_duplicate_min: float = 0.8
+    #: Pairs of the same project between this similarity and
+    #: `near_duplicate_min` talk about the same subject: candidates for a
+    #: contradiction, for an agent or a human to judge.
+    related_min: float = 0.6
+    #: An active memory not updated for this many days is reported as stale.
+    stale_days: int = 180
+    #: Cap on each list of the report.
+    max_items: int = 30
+
+
 class GitConfig(BaseModel):
     author_email_domain: str = "agents.loremd.local"
     # Push to the remote in the background after each commit.
@@ -126,6 +146,7 @@ class Settings(BaseSettings):
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
     write: WriteConfig = Field(default_factory=WriteConfig)
+    tidy: TidyConfig = Field(default_factory=TidyConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     sync: SyncConfig = Field(default_factory=SyncConfig)
     console: ConsoleConfig = Field(default_factory=ConsoleConfig)

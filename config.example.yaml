@@ -51,6 +51,19 @@ write:
   dedup_threshold: 0.93
   detect_secrets: true
 
+tidy:
+  # Monthly clean-up (`memory_tidy_scan`, `loremd tidy`): reports candidates,
+  # proposes nothing by itself and never deletes. Replacements an agent
+  # proposes wait in the review queue. Recalibrate when changing models.
+  # Near-duplicates: from this similarity up to write.dedup_threshold.
+  near_duplicate_min: 0.8
+  # Same project, between this similarity and near_duplicate_min: same subject,
+  # possibly contradicting each other.
+  related_min: 0.6
+  # Active memories not updated for this many days.
+  stale_days: 180
+  max_items: 30
+
 git:
   # Domain used to build the author email of agent commits.
   author_email_domain: agents.loremd.local

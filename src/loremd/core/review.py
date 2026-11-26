@@ -147,11 +147,11 @@ class ReviewService:
             memory.frontmatter.updated = now
             changed = [memory]
 
-            retired = await self._superseded_target(resolved, principal, memory)
-            if retired is not None:
-                retired.frontmatter.status = MemoryStatus.SUPERSEDED
-                retired.frontmatter.updated = now
-                changed.append(retired)
+            retired = await self._retired_targets(resolved, memory)
+            for target in retired:
+                target.frontmatter.status = MemoryStatus.SUPERSEDED
+                target.frontmatter.updated = now
+                changed.append(target)
 
             commit = await self._commit(
                 resolved, principal, changed, f"review: approve {memory.frontmatter.title}"
@@ -162,7 +162,11 @@ class ReviewService:
             "memory_approve",
             target=memory_id,
             space_id=resolved.space.id,
-            meta={"commit": commit, "supersedes": retired.id if retired else None},
+            meta={
+                "commit": commit,
+                "supersedes": memory.frontmatter.supersedes,
+                "retired": [target.id for target in retired] or None,
+            },
         )
         self._memories.committed(resolved)
         return memory
@@ -298,20 +302,38 @@ class ReviewService:
 
     # -- plumbing ------------------------------------------------------------
 
-    async def _superseded_target(
-        self, resolved: ResolvedSpace, principal: Principal, memory: Memory
-    ) -> Memory | None:
-        target = memory.frontmatter.supersedes
-        if not target:
-            return None
+    async def _retired_targets(self, resolved: ResolvedSpace, memory: Memory) -> list[Memory]:
+        """What an approved replacement retires: `supersedes`, then each of `merges`.
+
+        A target already superseded, or gone, is skipped: approving must not
+        fail because something changed while the proposal waited.
+        """
+        fm = memory.frontmatter
+        ids: list[str] = [fm.supersedes] if fm.supersedes else []
+        ids += [memory_id for memory_id in fm.merges or [] if memory_id not in ids]
+        targets: list[Memory] = []
+        for target in ids:
+            async with self._db.acquire() as connection:
+                indexed = await MemoryIndexRepository(connection).get(target, [resolved.space.id])
+            if indexed is None or indexed.status is MemoryStatus.SUPERSEDED:
+                continue
+            try:
+                targets.append(await self._memories.load_file(resolved, indexed))
+            except NotFound:
+                continue
+        return targets
+
+    async def replaced(self, principal: Principal, memory: IndexedMemory) -> list[IndexedMemory]:
+        """The memories a pending one would retire, for the reviewer to compare."""
+        principal.require_scope(Scope.ADMIN)
+        if not memory.replaces:
+            return []
         async with self._db.acquire() as connection:
-            indexed = await MemoryIndexRepository(connection).get(target, [resolved.space.id])
-        if indexed is None or indexed.status is MemoryStatus.SUPERSEDED:
-            return None
-        try:
-            return await self._memories.load_file(resolved, indexed)
-        except NotFound:
-            return None
+            found = await MemoryIndexRepository(connection).get_many(
+                memory.replaces, [memory.space_id]
+            )
+        order = {memory_id: index for index, memory_id in enumerate(memory.replaces)}
+        return sorted(found, key=lambda item: order[item.id])
 
     async def _commit(
         self,

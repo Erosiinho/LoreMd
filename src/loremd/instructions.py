@@ -61,7 +61,17 @@ TOOL_DESCRIPTIONS = {
     ),
     "memory_supersede": (
         "Replaces a memory that is no longer true: the old one becomes `superseded` and "
-        "the new one points to it."
+        "the new one points to it. `merges` lists other memories of the same space the "
+        "new one also replaces (merging near-duplicates). With `propose: true` the "
+        "replacement waits in the human review queue and nothing changes until it is "
+        "approved: use it for clean-up proposals."
+    ),
+    "memory_tidy_scan": (
+        "Read-only clean-up report for a space: near-duplicate pairs, pairs on the same "
+        "subject that may contradict each other, and stale memories. It changes nothing. "
+        "Judge each candidate, then propose fixes with memory_supersede(propose=true); "
+        "never delete. Memories already covered by a pending or rejected proposal are "
+        "left out."
     ),
     "memory_history": "Git history of a memory: who wrote or changed it, and when.",
     "handoff_save": (

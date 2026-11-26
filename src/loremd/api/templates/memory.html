@@ -73,6 +73,8 @@
     <h2>Details</h2>
     {{ provenance(memory) }}
     {% if memory.supersedes %}<p class="hint">Supersedes <a href="{{ prefix }}/memories/{{ memory.supersedes | urlencode }}"><code>{{ memory.supersedes }}</code></a></p>{% endif %}
+    {% if memory.merges %}<p class="hint">Merges {% for merged in memory.merges %}<a href="{{ prefix }}/memories/{{ merged | urlencode }}"><code>{{ merged }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    {% if memory.review_note %}<p class="hint"><b>Why:</b> {{ memory.review_note }}</p>{% endif %}
   </aside>
 </div>
 {% endblock %}

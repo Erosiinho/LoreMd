@@ -24,6 +24,7 @@ from .review import ReviewService
 from .search import SearchService
 from .spaces import SpaceService
 from .sync import SyncService
+from .tidy import TidyService
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,7 @@ class Loremd:
         self.handoffs = HandoffService(
             self.db, self.spaces, self.memories, self.search, self.audit, self.settings
         )
+        self.tidy = TidyService(self.db, self.spaces, self.audit, self.settings)
         self.browse = BrowseService(self.db, self.spaces)
         self.limiter = RateLimiter(
             requests_per_minute=self.settings.limits.requests_per_minute,

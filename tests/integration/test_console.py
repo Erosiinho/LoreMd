@@ -252,6 +252,36 @@ def test_approving_from_the_console(console: Console) -> None:
     assert console.run(last_commit) == "admin@acme.com"
 
 
+def test_a_clean_up_proposal_shows_what_it_retires(console: Console) -> None:
+    first = console.pending("Deploys run on Tuesdays.")
+    second = console.pending("We deploy every Tuesday.")
+    csrf = console.login()
+    for memory_id in (first, second):
+        console.client.post(f"/admin/memories/{memory_id}/approve", data={"csrf_token": csrf})
+
+    async def propose() -> str:
+        result = await console.core.memories.supersede(
+            Principal.admin("tidy-agent"),
+            second,
+            "Deploys run every Tuesday.",
+            "merge two near-duplicates",
+            merges=[first],
+            propose=True,
+        )
+        return result.memory.id
+
+    proposal = console.run(propose)
+    page = console.client.get("/admin/review").text
+
+    assert "Approving retires 2 memories" in page
+    assert "merge two near-duplicates" in page
+    assert "We deploy every Tuesday." in page and "Deploys run on Tuesdays." in page
+    console.client.post(f"/admin/memories/{proposal}/approve", data={"csrf_token": csrf})
+    assert console.status(first) is MemoryStatus.SUPERSEDED
+    assert console.status(second) is MemoryStatus.SUPERSEDED
+    assert console.status(proposal) is MemoryStatus.ACTIVE
+
+
 def test_a_form_without_the_csrf_token_changes_nothing(console: Console) -> None:
     memory_id = console.pending("Audit logs are kept ten years.")
     console.login()

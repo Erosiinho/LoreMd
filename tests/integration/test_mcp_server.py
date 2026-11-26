@@ -37,6 +37,7 @@ TOOL_NAMES = {
     "memory_update",
     "memory_supersede",
     "memory_history",
+    "memory_tidy_scan",
     "handoff_save",
     "context_resume",
 }
@@ -211,7 +212,7 @@ def test_the_documented_endpoint_needs_no_redirect(served: ServedInstance) -> No
 # --------------------------------------------------------------------- tools
 
 
-async def test_the_nine_tools_are_exposed(served: ServedInstance) -> None:
+async def test_the_ten_tools_are_exposed(served: ServedInstance) -> None:
     async with served.session(served.tokens["writer"]) as session:
         tools = await session.list_tools()
 
@@ -232,6 +233,35 @@ async def test_spaces_list_shows_only_the_tokens_spaces(served: ServedInstance) 
         body = payload(await session.call_tool("spaces_list", {}))
 
     assert [space["slug"] for space in body["spaces"]] == ["product"]
+
+
+async def test_tidy_scan_then_a_proposal_over_mcp(served: ServedInstance) -> None:
+    async with served.session(served.tokens["writer"]) as session:
+        first = payload(
+            await session.call_tool(
+                "memory_write",
+                {"content": "Deploys run on Tuesdays.", "type": "decision", "space": "product"},
+            )
+        )
+        report = payload(await session.call_tool("memory_tidy_scan", {"space": "product"}))
+        proposal = payload(
+            await session.call_tool(
+                "memory_supersede",
+                {
+                    "id": first["id"],
+                    "new_content": "Deploys run on Tuesdays, after the 10:00 stand-up.",
+                    "reason": "clean-up: more precise",
+                    "propose": True,
+                },
+            )
+        )
+        again = payload(await session.call_tool("memory_tidy_scan", {"space": "product"}))
+
+    assert report["status"] in {"ok", "clean"}
+    assert "how_to_act" in report
+    assert proposal["status"] == "pending"
+    assert proposal["supersedes"] == first["id"]
+    assert again["skipped_already_proposed"] == 1
 
 
 async def test_write_then_search_across_two_agents(served: ServedInstance) -> None:

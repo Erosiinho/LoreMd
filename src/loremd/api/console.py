@@ -409,6 +409,8 @@ def build_console_router(core: Loremd) -> APIRouter:
     async def review(request: Request) -> Response:
         async def handler(request: Request, session: AdminSession) -> Response:
             space = request.query_params.get("space") or None
+            who = principal(request, session)
+            memories = await core.review.queue(who, space_slug=space)
             return _render(
                 "review.html",
                 session=session,
@@ -416,7 +418,11 @@ def build_console_router(core: Loremd) -> APIRouter:
                 notice=NOTICES.get(request.query_params.get("notice", "")),
                 space=space,
                 spaces=await core.spaces.list(),
-                memories=await core.review.queue(principal(request, session), space_slug=space),
+                memories=memories,
+                # What each proposal would retire, shown next to it to compare.
+                replaced={
+                    memory.id: await core.review.replaced(who, memory) for memory in memories
+                },
             )
 
         return await page(request, handler)

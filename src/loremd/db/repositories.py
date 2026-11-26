@@ -27,7 +27,7 @@ from .vectors import to_literal
 _MEMORY_COLUMNS = """
     m.id, m.space_id, s.slug AS space, m.path, m.type, m.title, m.project,
     m.tags, m.status, m.verified, m.author, m.source, m.content,
-    m.created, m.updated, m.supersedes, m.sources
+    m.created, m.updated, m.supersedes, m.sources, m.merges, m.review_note
 """
 
 
@@ -56,6 +56,8 @@ def _to_indexed(row: asyncpg.Record) -> IndexedMemory:
         updated=row["updated"],
         supersedes=row["supersedes"],
         sources=list(row["sources"] or []),
+        merges=list(row["merges"] or []),
+        review_note=row["review_note"],
     )
 
 
@@ -162,10 +164,10 @@ class MemoryIndexRepository:
             INSERT INTO memory_index (
                 id, space_id, path, type, title, project, tags, status, verified,
                 author, source, supersedes, content, content_hash, embedding, tsv,
-                created, updated, sources, indexed_at
+                created, updated, sources, merges, review_note, indexed_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                    $15::vector, to_tsvector('simple', $16), $17, $18, $19, now())
+                    $15::vector, to_tsvector('simple', $16), $17, $18, $19, $20, $21, now())
             ON CONFLICT (id) DO UPDATE SET
                 space_id = EXCLUDED.space_id,
                 path = EXCLUDED.path,
@@ -185,6 +187,8 @@ class MemoryIndexRepository:
                 created = EXCLUDED.created,
                 updated = EXCLUDED.updated,
                 sources = EXCLUDED.sources,
+                merges = EXCLUDED.merges,
+                review_note = EXCLUDED.review_note,
                 indexed_at = now()
             """,
             fm.id,
@@ -206,6 +210,8 @@ class MemoryIndexRepository:
             fm.created,
             fm.updated,
             fm.sources or [],
+            fm.merges or [],
+            fm.review_note,
         )
 
     async def get(self, memory_id: str, space_ids: Sequence[UUID]) -> IndexedMemory | None:
@@ -219,6 +225,22 @@ class MemoryIndexRepository:
             list(space_ids),
         )
         return _to_indexed(row) if row else None
+
+    async def get_many(
+        self, memory_ids: Sequence[str], space_ids: Sequence[UUID]
+    ) -> list[IndexedMemory]:
+        if not memory_ids:
+            return []
+        rows = await self.c.fetch(
+            f"""
+            SELECT {_MEMORY_COLUMNS}
+            FROM memory_index m JOIN spaces s ON s.id = m.space_id
+            WHERE m.id = ANY($1::text[]) AND m.space_id = ANY($2::uuid[])
+            """,
+            list(memory_ids),
+            list(space_ids),
+        )
+        return [_to_indexed(row) for row in rows]
 
     async def get_by_path(self, space_id: UUID, path: str) -> IndexedMemory | None:
         row = await self.c.fetchrow(
@@ -443,6 +465,114 @@ class MemoryIndexRepository:
             list(memory_types) if memory_types is not None else None,
         )
         return [(_to_indexed(row), float(row["similarity"])) for row in rows]
+
+    async def similar_pairs(
+        self,
+        space_id: UUID,
+        *,
+        min_similarity: float,
+        max_similarity: float,
+        memory_types: Sequence[str],
+        project: str | None = None,
+        same_project: bool = False,
+        exclude_ids: Sequence[str] = (),
+        limit: int = 30,
+    ) -> list[tuple[str, str, float]]:
+        """Pairs of active memories whose cosine similarity is in [min, max).
+
+        Most similar first, each pair once (`a.id < b.id`). With
+        `same_project`, both memories belong to the same project (or to none).
+        A brute-force self-join: a clean-up runs monthly over a few thousand
+        memories at most.
+        """
+        rows = await self.c.fetch(
+            """
+            SELECT a.id AS a, b.id AS b, 1 - (a.embedding <=> b.embedding) AS similarity
+            FROM memory_index a
+            JOIN memory_index b ON b.space_id = a.space_id AND a.id < b.id
+            WHERE a.space_id = $1
+              AND a.status = 'active' AND b.status = 'active'
+              AND a.embedding IS NOT NULL AND b.embedding IS NOT NULL
+              AND a.type = ANY($4::text[]) AND b.type = ANY($4::text[])
+              AND ($5::text IS NULL OR (a.project = $5 AND b.project = $5))
+              AND (NOT $6::boolean OR a.project IS NOT DISTINCT FROM b.project)
+              AND NOT (a.id = ANY($7::text[])) AND NOT (b.id = ANY($7::text[]))
+              AND 1 - (a.embedding <=> b.embedding) >= $2
+              AND 1 - (a.embedding <=> b.embedding) < $3
+            ORDER BY similarity DESC, a.id, b.id
+            LIMIT $8
+            """,
+            space_id,
+            min_similarity,
+            max_similarity,
+            list(memory_types),
+            project,
+            same_project,
+            list(exclude_ids),
+            limit,
+        )
+        return [(row["a"], row["b"], float(row["similarity"])) for row in rows]
+
+    async def stale(
+        self,
+        space_id: UUID,
+        *,
+        updated_before: datetime,
+        memory_types: Sequence[str],
+        project: str | None = None,
+        exclude_ids: Sequence[str] = (),
+        limit: int = 30,
+    ) -> list[IndexedMemory]:
+        """Active memories not updated since `updated_before`, oldest first."""
+        rows = await self.c.fetch(
+            f"""
+            SELECT {_MEMORY_COLUMNS}
+            FROM memory_index m JOIN spaces s ON s.id = m.space_id
+            WHERE m.space_id = $1 AND m.status = 'active'
+              AND m.updated < $2
+              AND m.type = ANY($3::text[])
+              AND ($4::text IS NULL OR m.project = $4)
+              AND NOT (m.id = ANY($5::text[]))
+            ORDER BY m.updated ASC, m.id
+            LIMIT $6
+            """,
+            space_id,
+            updated_before,
+            list(memory_types),
+            project,
+            list(exclude_ids),
+            limit,
+        )
+        return [_to_indexed(row) for row in rows]
+
+    async def proposal_targets(self, space_id: UUID) -> set[str]:
+        """Memories a proposal already deals with, so a clean-up leaves them alone.
+
+        A pending replacement is waiting for a human. A rejected one is a
+        human's answer: it holds until one of the memories it covered changes.
+        """
+        rows = await self.c.fetch(
+            """
+            WITH covered AS (
+                SELECT p.id AS proposal, p.status, p.created, target.id, target.updated
+                FROM memory_index p
+                CROSS JOIN LATERAL unnest(
+                    array_remove(ARRAY[p.supersedes], NULL) || p.merges
+                ) AS t(id)
+                JOIN memory_index target
+                    ON target.id = t.id AND target.space_id = p.space_id
+                WHERE p.space_id = $1 AND p.status IN ('pending', 'rejected')
+            ),
+            holding AS (
+                SELECT proposal FROM covered
+                GROUP BY proposal, status, created
+                HAVING status = 'pending' OR created >= max(updated)
+            )
+            SELECT DISTINCT id FROM covered WHERE proposal IN (SELECT proposal FROM holding)
+            """,
+            space_id,
+        )
+        return {row["id"] for row in rows}
 
     async def search(
         self,

@@ -33,12 +33,14 @@ KEY_ORDER = (
     "created",
     "updated",
     "supersedes",
+    "merges",
     "sources",
+    "review_note",
 )
 
 #: Keys left out of the file when unset or empty, so memories without them keep the
 #: header they always had.
-OMITTED_WHEN_UNSET = frozenset({"sources"})
+OMITTED_WHEN_UNSET = frozenset({"sources", "merges", "review_note"})
 
 
 def split_document(text: str) -> tuple[dict[str, Any], str]:

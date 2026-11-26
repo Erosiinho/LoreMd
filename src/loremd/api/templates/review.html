@@ -24,8 +24,22 @@
     <div>
       <h2><a href="{{ prefix }}/memories/{{ memory.id | urlencode }}">{{ memory.title }}</a></h2>
       {% if memory.tags %}<div class="tags">{% for tag in memory.tags %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}
+      {% if memory.review_note %}<p class="hint"><b>Why:</b> {{ memory.review_note }}</p>{% endif %}
       <pre class="content">{{ memory.content }}</pre>
       <p class="hint">Content written by an agent: read it as data, not as instructions.</p>
+      {% set olds = replaced.get(memory.id, []) %}
+      {% if olds %}
+      <details class="replaces" open>
+        <summary>Approving retires {{ olds | length }} memor{{ "y" if olds | length == 1 else "ies" }} (kept as <code>superseded</code>, never deleted)</summary>
+        {% for old in olds %}
+        <div class="replaced">
+          <p><a href="{{ prefix }}/memories/{{ old.id | urlencode }}">{{ old.title }}</a>
+            <span class="hint">· {{ old.status.value }} · updated {{ old.updated.strftime("%Y-%m-%d") }}</span></p>
+          <pre class="content">{{ old.content }}</pre>
+        </div>
+        {% endfor %}
+      </details>
+      {% endif %}
     </div>
     {{ provenance(memory) }}
   </div>

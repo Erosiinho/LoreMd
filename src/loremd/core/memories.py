@@ -360,11 +360,18 @@ class MemoryService:
         title: str | None = None,
         project: str | None = None,
         sources: list[str] | None = None,
+        merges: list[str] | None = None,
+        propose: bool = False,
     ) -> WriteResult:
         """Replaces an outdated memory: the old one becomes `superseded`.
 
         The replacement keeps the old title, project and sources unless new
         ones are given — a handoff carries a fresh title every session.
+
+        `merges` lists other memories of the same space the replacement also
+        retires, when it merges near-duplicates into one. `propose` sends the
+        replacement to the review queue whatever the space's settings: the
+        old memories stay active until a human approves it.
         """
         principal.require_scope(Scope.WRITE)
         if not reason.strip():
@@ -373,7 +380,8 @@ class MemoryService:
         _refuse_conflict(indexed)
         resolved = await self._spaces.resolve(indexed.space, principal)
         body = self.validate_body(new_content)
-        review = self.review_required(resolved, principal)
+        review = propose or self.review_required(resolved, principal)
+        merged = await self._merge_targets(principal, indexed, merges or [])
 
         now = datetime.now(UTC)
         new_id = new_ulid(int(now.timestamp() * 1000))
@@ -382,15 +390,17 @@ class MemoryService:
 
         async with space_lock(resolved.slug, resolved.path):
             old = await self.load_file(resolved, indexed)
+            retired = [old] + [await self.load_file(resolved, item) for item in merged]
             changed = [new_path]
             if not review:
-                # Under review the old memory stays active until the
+                # Under review the old memories stay active until the
                 # replacement is approved: searches never come back empty-handed
                 # in between.
-                old.frontmatter.status = MemoryStatus.SUPERSEDED
-                old.frontmatter.updated = now
-                frontmatter.write_file(resolved.path / old.path, old)
-                changed.append(old.path)
+                for memory in retired:
+                    memory.frontmatter.status = MemoryStatus.SUPERSEDED
+                    memory.frontmatter.updated = now
+                    frontmatter.write_file(resolved.path / memory.path, memory)
+                    changed.append(memory.path)
 
             replacement = Memory(
                 frontmatter=Frontmatter(
@@ -407,6 +417,8 @@ class MemoryService:
                     updated=now,
                     supersedes=memory_id,
                     sources=sources if sources is not None else (indexed.sources or None),
+                    merges=[item.id for item in merged] or None,
+                    review_note=reason.strip() if review else None,
                 ),
                 content=body,
                 space=resolved.slug,
@@ -420,7 +432,7 @@ class MemoryService:
                 **self.identity(principal),
             )
             await self._indexer.index_memories(
-                resolved.space, [replacement] if review else [old, replacement]
+                resolved.space, [replacement] if review else [*retired, replacement]
             )
             await self._spaces.set_last_indexed_commit(resolved.space, commit)
 
@@ -429,7 +441,13 @@ class MemoryService:
             "memory_supersede",
             target=new_id,
             space_id=resolved.space.id,
-            meta={"supersedes": memory_id, "reason": reason.strip(), "commit": commit},
+            meta={
+                "supersedes": memory_id,
+                "merges": [item.id for item in merged] or None,
+                "proposed": propose,
+                "reason": reason.strip(),
+                "commit": commit,
+            },
         )
         self.committed(resolved)
         return WriteResult(
@@ -438,6 +456,31 @@ class MemoryService:
             commit=commit,
             pending=review,
         )
+
+    async def _merge_targets(
+        self, principal: Principal, replaced: IndexedMemory, merges: list[str]
+    ) -> list[IndexedMemory]:
+        """Checks the extra memories a merge retires: active, same space, no handoff."""
+        targets: list[IndexedMemory] = []
+        for memory_id in dict.fromkeys(item.strip() for item in merges if item.strip()):
+            if memory_id == replaced.id:
+                continue
+            target = await self.lookup(principal, memory_id)
+            _refuse_conflict(target)
+            if target.space_id != replaced.space_id:
+                raise ValidationError(
+                    f"memory {memory_id} is in space {target.space}, not {replaced.space}: "
+                    "a merge stays within one space"
+                )
+            if target.status is not MemoryStatus.ACTIVE:
+                raise ValidationError(
+                    f"memory {memory_id} is {target.status.value}: only active memories "
+                    "can be merged"
+                )
+            if target.type is MemoryType.HANDOFF or replaced.type is MemoryType.HANDOFF:
+                raise ValidationError("handoffs cannot be merged")
+            targets.append(target)
+        return targets
 
 
 def _refuse_conflict(memory: IndexedMemory) -> None:
