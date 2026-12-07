@@ -21,6 +21,30 @@ In Obsidian: *Open folder as vault* → `~/Obsidian/product`.
   `type`, `title`, `created` and `updated`. Generate a ULID `id` with
   `python -c "from loremd.ids import new_ulid; print(new_ulid())"`.
 
+## Graph view
+
+Memories point to each other by ID (`supersedes`, the `merges` of a
+replacement, a handoff's `sources`, the conflict links), which Obsidian cannot follow. So the server writes a wikilink
+next to each of these IDs:
+
+```yaml
+supersedes: 01JA8KZ3M9X2QH7R4T6VABCDEF
+supersedes_link: '[[decisions/api-stack-postgres-drizzle-abcdef]]'
+sources: [01JA8M0Q4ZK7T2W9C3Y5HABCDE]
+source_links: ['[[rules/no-secrets-abcde0]]']
+```
+
+Obsidian reads links in properties: they show up in the graph view and in the
+backlinks, so supersede chains, merged duplicates and the memories a handoff
+relies on become edges. In the graph filters, *Tags* adds the tags as nodes, and *Groups* can
+color by type (`path:decisions`) or project (`[project:shop]`).
+
+The IDs stay the source of truth: the links are rewritten from them on every
+write, and an ID whose file is gone gets no link. Do not edit the `*_link`
+properties by hand; change the ID. For files written before the links existed,
+or IDs changed by hand, `loremd space links [<slug>]` rewrites every link,
+commits and syncs.
+
 ## How changes get back into LoreMd
 
 ```bash

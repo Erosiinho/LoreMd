@@ -27,7 +27,8 @@ from ..ids import new_ulid
 from . import frontmatter
 from .audit import AuditService
 from .git import GitRepo
-from .indexer import Indexer, IndexReport, is_memory_path
+from .indexer import Indexer, IndexReport, is_memory_path, iter_memory_files
+from .links import LINK_FIELDS, space_resolver, wikilink
 from .locks import space_lock
 from .models import Memory, MemoryStatus, Space
 from .spaces import SpaceService
@@ -114,6 +115,7 @@ def merge_conflicted(
         remote.frontmatter.status = MemoryStatus.CONFLICT
         remote.frontmatter.updated = now
         remote.frontmatter.set_extra(CONFLICT_COPY, copy_id)
+        remote.frontmatter.set_extra(LINK_FIELDS[CONFLICT_COPY], wikilink(copy_path))
 
         copy = local.model_copy(deep=True)
         copy.path = copy_path
@@ -121,7 +123,9 @@ def merge_conflicted(
         copy.frontmatter.status = MemoryStatus.CONFLICT
         copy.frontmatter.updated = now
         copy.frontmatter.drop_extra(CONFLICT_COPY)
+        copy.frontmatter.drop_extra(LINK_FIELDS[CONFLICT_COPY])
         copy.frontmatter.set_extra(CONFLICT_OF, remote.id)
+        copy.frontmatter.set_extra(LINK_FIELDS[CONFLICT_OF], wikilink(path))
         return MergedFile(
             writes={path: frontmatter.render(remote), copy_path: frontmatter.render(copy)},
             conflicts=[remote.id, copy_id],
@@ -229,6 +233,42 @@ class SyncService:
                 },
             )
         return report
+
+    # -- Obsidian links ------------------------------------------------------
+
+    async def refresh_links(self, space: Space) -> list[str]:
+        """Rewrites the Obsidian links of every memory of the space and commits.
+
+        For files written before the links existed, or edited by hand. Returns
+        the paths that changed; the commit is pushed by the next sync.
+        """
+        repo = self._spaces.repo_for(space)
+        async with space_lock(space.slug, Path(space.path)):
+            changed = await asyncio.to_thread(self._rewrite_links, Path(space.path), space.slug)
+            if changed:
+                repo.commit(
+                    changed,
+                    f"links: refresh Obsidian links of {len(changed)} memory file(s)",
+                    author_name=SYNC_AUTHOR[0],
+                    author_email=SYNC_AUTHOR[1],
+                )
+        return changed
+
+    @staticmethod
+    def _rewrite_links(root: Path, slug: str) -> list[str]:
+        resolve = space_resolver(root)
+        changed: list[str] = []
+        for file_path in iter_memory_files(root):
+            relative = file_path.relative_to(root).as_posix()
+            text = file_path.read_text(encoding="utf-8")
+            try:
+                memory = frontmatter.parse(text, space=slug, path=relative)
+            except ValidationError:
+                continue
+            frontmatter.write_file(file_path, memory, resolve=resolve)
+            if file_path.read_text(encoding="utf-8") != text:
+                changed.append(relative)
+        return changed
 
     def _integrate(self, repo: GitRepo, slug: str) -> tuple[int, list[str], list[str]]:
         """Brings the remote commits in. Returns (commits pulled, conflict ids, notes)."""

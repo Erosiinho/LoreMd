@@ -117,7 +117,7 @@ to call both tools.
   accounts with password and TOTP; the `reviewer` role cannot see agents or the
   audit log.
 
-Webhook setup and editing from Obsidian: [docs/obsidian.md](docs/obsidian.md).
+Webhook setup, editing and the graph view in Obsidian: [docs/obsidian.md](docs/obsidian.md).
 
 ## Ranking and clean-up
 
@@ -162,6 +162,7 @@ Webhook setup and editing from Obsidian: [docs/obsidian.md](docs/obsidian.md).
 loremd space create <slug> [--remote URL] [--review]
 loremd space list | remote <slug> <url> | review <slug> --on|--off
 loremd space sync [<slug>] [--pull/--no-pull] [--push/--no-push]
+loremd space links [<slug>]          # rewrite the Obsidian links (graph view)
 loremd agent create <name> --space <slug> --scope read,write [--review]
 loremd agent list | review <name> --on|--off | disable <name>
 loremd token create <agent> --space <slug> [--expires-days 90]
