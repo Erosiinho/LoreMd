@@ -382,3 +382,45 @@ async def _human_memory(human: Human, relative: str, content: str) -> str:
     )
     human.save(memory, f"add {relative}")
     return memory_id
+
+
+# ------------------------------------------------------------- Obsidian links
+
+
+async def test_agent_writes_carry_obsidian_links(core: Loremd, admin: Principal) -> None:
+    await core.spaces.create("product")
+    old = await write(core, admin, "We use Postgres.", title="API stack")
+
+    result = await core.memories.supersede(
+        admin, old.id, "We use Postgres with Drizzle.", "add the ORM"
+    )
+
+    assert result.memory.frontmatter.extra("supersedes_link") == (
+        "[[" + old.path.removesuffix(".md") + "]]"
+    )
+
+
+async def test_links_are_added_to_older_files_and_pushed(
+    core: Loremd, admin: Principal, remote: Path, tmp_path: Path
+) -> None:
+    space = await synced_space(core, remote)
+    old = await write(core, admin, "We use Postgres.", title="API stack")
+    new = await core.memories.supersede(admin, old.id, "We use Postgres and Drizzle.", "ORM")
+    # A file written before the links existed, as a human pushes it.
+    alice = Human(remote, tmp_path / "alice")
+    await core.sync.sync_space(space)
+    alice.pull()
+    legacy = alice.read(new.memory.path)
+    legacy.frontmatter.drop_extra("supersedes_link")
+    (alice.repo.path / legacy.path).write_text(frontmatter.render(legacy), encoding="utf-8")
+    alice.commit([legacy.path], "legacy file")
+    await core.sync.sync_space(space)
+
+    changed = await core.sync.refresh_links(await core.spaces.get("product"))
+    assert changed == [new.memory.path]
+    assert await core.sync.refresh_links(await core.spaces.get("product")) == []
+
+    report = await core.sync.sync_space(await core.spaces.get("product"))
+    assert report.pushed
+    alice.pull()
+    assert alice.read(new.memory.path).frontmatter.extra("supersedes_link") is not None

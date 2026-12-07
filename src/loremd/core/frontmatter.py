@@ -15,6 +15,7 @@ import yaml
 from pydantic import ValidationError as PydanticValidationError
 
 from ..errors import ValidationError
+from .links import Resolver, refresh_links, space_resolver
 from .models import Frontmatter, Memory
 
 DELIMITER = "---"
@@ -33,8 +34,15 @@ KEY_ORDER = (
     "created",
     "updated",
     "supersedes",
+    "supersedes_link",
     "merges",
+    "merge_links",
     "sources",
+    "source_links",
+    "conflict_of",
+    "conflict_of_link",
+    "conflict_copy",
+    "conflict_copy_link",
     "review_note",
 )
 
@@ -115,6 +123,14 @@ def render(memory: Memory) -> str:
     return f"{DELIMITER}\n{header}\n{DELIMITER}\n\n{body}\n"
 
 
-def write_file(file_path: Path, memory: Memory) -> None:
+def space_root(file_path: Path, memory: Memory) -> Path:
+    """The space directory, from a file's absolute path and the memory's relative one."""
+    depth = len(Path(memory.path).parts)
+    return file_path.parents[depth - 1]
+
+
+def write_file(file_path: Path, memory: Memory, *, resolve: Resolver | None = None) -> None:
+    """Writes the memory, its Obsidian links refreshed from the files of its space."""
+    refresh_links(memory, resolve or space_resolver(space_root(file_path, memory)))
     file_path.parent.mkdir(parents=True, exist_ok=True)
     file_path.write_text(render(memory), encoding="utf-8")

@@ -193,6 +193,33 @@ def space_sync(
         raise typer.Exit(code=1)
 
 
+@space_app.command("links")
+def space_links(
+    slug: Annotated[
+        str | None, typer.Argument(help="Space to update; all of them by default.")
+    ] = None,
+) -> None:
+    """Rewrites the Obsidian links (graph view) of every memory, commits and syncs."""
+
+    async def operation(core: Loremd):
+        spaces = [await core.spaces.get(slug)] if slug else await core.spaces.list()
+        results = []
+        for space in spaces:
+            changed = await core.sync.refresh_links(space)
+            report = await core.sync.sync_space(space) if changed else None
+            results.append((space.slug, changed, report))
+        return results
+
+    failed = False
+    for space_slug, changed, report in run_with_core(operation):
+        console.print(f"{space_slug}: {len(changed)} file(s) updated")
+        if report is not None:
+            _print_sync(report)
+            failed = failed or bool(report.error)
+    if failed:
+        raise typer.Exit(code=1)
+
+
 def _print_sync(report: SyncReport) -> None:
     index = report.index
     parts = []
